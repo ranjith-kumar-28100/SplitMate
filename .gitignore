@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+backend/.venv/
+backend/*.db
+backend/uploads/*
+!backend/uploads/.gitkeep
+.env
+
+# Node / frontend
+node_modules/
+frontend/dist/
+frontend/node_modules/
+*.tsbuildinfo
+
+# Local toolchain (workspace-installed Node)
+.tools/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
