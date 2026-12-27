@@ -33,20 +33,31 @@ def _page(title: str, body: str, *, raw: bool = False, cta_href: str | None = No
   <meta name="robots" content="noindex" />
   <title>{escape(title)} · SplitMate</title>
   <style>
-    body {{ font-family: system-ui, -apple-system, sans-serif; margin: 0; background: #0f172a;
-           color: #e2e8f0; display: grid; place-items: center; min-height: 100vh; padding: 24px; }}
-    .card {{ background: #1e293b; border-radius: 16px; padding: 32px; max-width: 420px; width: 100%;
-             box-shadow: 0 20px 60px rgba(0,0,0,.4); text-align: center; }}
-    h1 {{ font-size: 1.4rem; margin: 0 0 12px; }}
-    p {{ color: #cbd5e1; line-height: 1.5; }}
-    button, .btn {{ display: inline-block; margin-top: 20px; padding: 12px 24px; border: 0;
-                    border-radius: 10px; background: #25d366; color: #04310f; font-size: 1rem;
-                    font-weight: 600; cursor: pointer; text-decoration: none; }}
+    :root {{ color-scheme: light dark; --bg: #f2f4fa; --card: #fff; --ink: #171b2b; --soft: #596078;
+             --main: #2f4be0; --on-main: #fff; }}
+    @media (prefers-color-scheme: dark) {{
+      :root {{ --bg: #10131c; --card: #1a1f2c; --ink: #eef0f8; --soft: #a9b1c7;
+               --main: #a3b2ff; --on-main: #111a4d; }}
+    }}
+    * {{ box-sizing: border-box; }}
+    body {{ font: 17px/1.5 Figtree, system-ui, -apple-system, sans-serif; margin: 0; background: var(--bg);
+           color: var(--ink); display: grid; place-items: center; min-height: 100vh; padding: 20px; }}
+    .card {{ background: var(--card); border-radius: 24px; padding: 36px 28px 28px; max-width: 420px;
+             width: 100%; text-align: center; }}
+    h1 {{ font-size: 1.5rem; line-height: 1.2; letter-spacing: -.02em; margin: 18px 0 10px; }}
+    p {{ color: var(--soft); margin: 0; }}
+    strong {{ color: var(--ink); }}
+    button, .btn {{ display: block; width: 100%; margin-top: 26px; padding: 14px 24px; border: 0;
+                    border-radius: 14px; background: var(--main); color: var(--on-main); font: inherit;
+                    font-weight: 650; cursor: pointer; text-decoration: none; }}
   </style>
 </head>
 <body>
   <div class="card">
-    <div style="font-size: 2.5rem">💸</div>
+    <svg width="60" height="60" viewBox="0 0 32 32" aria-hidden="true">
+      <rect width="32" height="32" rx="9" fill="#2f4be0"/>
+      <path d="M14.5 7a9 9 0 0 0 0 18z" fill="#fff"/><path d="M18 7a9 9 0 0 1 0 18z" fill="#ffb86b"/>
+    </svg>
     <h1>{escape(title)}</h1>
     {content}
     {cta}
@@ -135,7 +146,7 @@ def accept_invitation_landing(token: str, db: Session = Depends(get_db)):
     if invite.status == "accepted":
         return HTMLResponse(
             _page(
-                "You're already in 🎉",
+                "You're already in",
                 f"{invite.name}, you've already joined the group.",
                 cta_href=f"{settings.frontend_base_url.rstrip('/')}/?joined=1",
                 cta_label="Open SplitMate",

@@ -1,30 +1,32 @@
 import { useState } from "react";
 import { api } from "../api";
-import type { Share } from "../types";
-import { money } from "../helpers";
+import type { Expense, Share } from "../types";
+import { firstName, money } from "../helpers";
+import { Modal, Segmented } from "./ui";
 
 interface Props {
   share: Share;
-  payeeName: string;
+  expense: Expense;
   payeeUpi: string | null;
+  me: number;
   onClose: () => void;
   onSaved: () => void;
-  onError: (msg: string) => void;
+  showToast: (msg: string, error?: boolean) => void;
 }
 
-export function PaymentModal({ share, payeeName, payeeUpi, onClose, onSaved, onError }: Props) {
+export function PaymentModal({ share, expense, payeeUpi, me, onClose, onSaved, showToast }: Props) {
   const [method, setMethod] = useState<"upi" | "screenshot">("upi");
   const [upiRef, setUpiRef] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const mine = share.user_id === me;
+  const payee = firstName(expense.payer_name);
 
   async function submit() {
-    if (method === "upi" && !upiRef.trim()) {
-      return onError("Enter the UPI reference / transaction id");
-    }
-    if (method === "screenshot" && !file) {
-      return onError("Attach a payment screenshot");
-    }
+    if (method === "upi" && !upiRef.trim()) return setError("Enter the UPI reference number.");
+    if (method === "screenshot" && !file) return setError("Attach the payment screenshot.");
+    setError(null);
     setSaving(true);
     try {
       const payment = await api.createPayment({
@@ -32,79 +34,85 @@ export function PaymentModal({ share, payeeName, payeeUpi, onClose, onSaved, onE
         method,
         upi_ref: method === "upi" ? upiRef.trim() : undefined,
       });
-      if (file) await api.uploadProof(payment.id, file);
+      if (method === "screenshot" && file) {
+        await api
+          .uploadProof(payment.id, file)
+          .then(() => showToast("Payment recorded."))
+          .catch((err: Error) => showToast(`Payment recorded, but the screenshot didn't upload (${err.message}).`, true));
+      } else showToast("Payment recorded.");
       onSaved();
       onClose();
     } catch (err) {
-      onError((err as Error).message);
-    } finally {
+      setError((err as Error).message);
       setSaving(false);
     }
   }
 
+  async function copyUpi() {
+    try {
+      await navigator.clipboard.writeText(payeeUpi!);
+      showToast("UPI ID copied.");
+    } catch {
+      showToast("Couldn't copy it. Press and hold the UPI ID instead.", true);
+    }
+  }
+
   return (
-    <div className="overlay" onClick={onClose}>
-      <div className="modal" onClick={(e) => e.stopPropagation()}>
-        <h3>Record payment · {money(share.amount)}</h3>
-        <p className="muted" style={{ marginTop: -8 }}>
-          {share.user_name} → {payeeName}
-          {payeeUpi ? ` · UPI: ${payeeUpi}` : ""}
-        </p>
-
-        <div className="field">
-          <label>How was it paid?</label>
-          <div className="row" style={{ gap: 8 }}>
-            <button
-              className={`btn ${method === "upi" ? "" : "ghost"}`}
-              onClick={() => setMethod("upi")}
-              style={{ flex: 1 }}
-            >
-              UPI reference
-            </button>
-            <button
-              className={`btn ${method === "screenshot" ? "" : "ghost"}`}
-              onClick={() => setMethod("screenshot")}
-              style={{ flex: 1 }}
-            >
-              Screenshot
-            </button>
-          </div>
-        </div>
-
-        {method === "upi" ? (
-          <div className="field">
-            <label>UPI / transaction reference</label>
-            <input
-              value={upiRef}
-              onChange={(e) => setUpiRef(e.target.value)}
-              placeholder="e.g. 4189XXXXXX or UTR"
-              autoFocus
-            />
-          </div>
-        ) : (
-          <div className="field">
-            <label>Payment screenshot</label>
-            <input
-              type="file"
-              accept="image/*,.pdf"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-            />
-          </div>
-        )}
-
-        <p className="help">
-          This marks the share as <strong>submitted</strong>. {payeeName} confirms it to settle.
-        </p>
-
-        <div className="modal-actions">
-          <button className="btn ghost" onClick={onClose} disabled={saving}>
-            Cancel
-          </button>
-          <button className="btn" onClick={submit} disabled={saving}>
-            {saving ? "Saving…" : "Submit payment"}
-          </button>
-        </div>
+    <Modal
+      title={mine ? `Pay ${payee}` : `${firstName(share.user_name)}'s payment`}
+      dirty={!!(upiRef || file)}
+      busy={saving}
+      error={error}
+      onEdit={() => setError(null)}
+      onClose={onClose}
+      onSubmit={submit}
+      footer={
+        <button className="btn big" disabled={saving}>
+          {saving ? "Saving…" : mine ? "I've paid" : "Record payment"}
+        </button>
+      }
+    >
+      <div className="pay-amount">
+        <strong>{money(share.amount)}</strong>
+        <span className="muted">for {expense.description}</span>
       </div>
-    </div>
+
+      {mine && payeeUpi && (
+        <div className="upi">
+          <span>
+            <small>{payee}'s UPI ID</small>
+            {payeeUpi}
+          </span>
+          <button type="button" className="btn soft" onClick={copyUpi}>
+            Copy
+          </button>
+        </div>
+      )}
+
+      {mine && <p className="muted lead">Pay in your UPI app, then add the reference or a screenshot here.</p>}
+      <Segmented
+        label="Proof of payment"
+        value={method}
+        onChange={setMethod}
+        options={[
+          { value: "upi", label: "UPI reference" },
+          { value: "screenshot", label: "Screenshot" },
+        ]}
+      />
+      {method === "upi" ? (
+        <label className="field">
+          <span>Reference number (UTR)</span>
+          <input value={upiRef} onChange={(e) => setUpiRef(e.target.value)} placeholder="4189 2231 0046" />
+        </label>
+      ) : (
+        <label className="field">
+          <span>Payment screenshot</span>
+          <input type="file" accept="image/*,.pdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+        </label>
+      )}
+      <p className="muted">
+        {mine ? `It's settled once ${payee} confirms the money arrived.` : "Then press Confirm to settle it."}
+      </p>
+    </Modal>
   );
 }

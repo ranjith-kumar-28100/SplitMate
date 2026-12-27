@@ -1,179 +1,121 @@
 import { useState } from "react";
-import { api } from "../api";
-import type { Expense, Share, User } from "../types";
-import { formatDate, money, openWhatsApp } from "../helpers";
-import { AddExpenseModal } from "./AddExpenseModal";
-import { PaymentModal } from "./PaymentModal";
+import type { Expense } from "../types";
+import { firstName, formatDate, money, pendingPayment } from "../helpers";
+import { Avatar, Icon } from "./ui";
+import { ShareStatus, type ShareActions } from "./ShareStatus";
 
 interface Props {
-  users: User[];
   expenses: Expense[];
-  currentUser: User | null;
-  onChange: () => void;
-  onError: (msg: string) => void;
-  showToast: (msg: string) => void;
+  me: number;
+  actions: ShareActions;
+  onAdd: () => void;
+  onDelete: (expense: Expense) => void;
 }
 
-export function ExpensesView({ users, expenses, currentUser, onChange, onError, showToast }: Props) {
-  const [showAdd, setShowAdd] = useState(false);
-  const [payingShare, setPayingShare] = useState<{ share: Share; expense: Expense } | null>(null);
+/** One line on where you stand in an expense. */
+function standing(exp: Expense, me: number): { text: string; amount?: number; tone: string } {
+  if (exp.payer_id === me) {
+    const open = exp.shares.filter((s) => s.user_id !== me && !s.settled);
+    if (open.length === 0) return { text: "All settled", tone: "good" };
+    return { text: "You get back", amount: open.reduce((t, s) => t + s.amount, 0), tone: "good" };
+  }
+  const mine = exp.shares.find((s) => s.user_id === me);
+  if (!mine) return { text: "Not in this one", tone: "muted" };
+  if (mine.settled) return { text: "You've paid", amount: mine.amount, tone: "muted" };
+  if (pendingPayment(mine)) return { text: "Waiting", amount: mine.amount, tone: "wait" };
+  return { text: "You owe", amount: mine.amount, tone: "bad" };
+}
 
-  async function remind(shareId: number) {
-    try {
-      const preview = await api.notifyShare(shareId);
-      if (preview.sent) showToast(`Reminder sent to ${preview.to_name}.`);
-      else openWhatsApp(preview.whatsapp_url);
-    } catch (err) {
-      onError((err as Error).message);
-    }
+function monthOf(iso: string): string {
+  return new Date(iso).toLocaleDateString(undefined, { month: "long", year: "numeric" });
+}
+
+export function ExpensesView({ expenses, me, actions, onAdd, onDelete }: Props) {
+  const [openId, setOpenId] = useState<number | null>(null);
+
+  if (expenses.length === 0) {
+    return (
+      <div className="card empty">
+        <h2>No expenses yet</h2>
+        <p>Add the first thing someone paid for, and SplitMate works out who owes what.</p>
+        <button className="btn" onClick={onAdd}>
+          Add expense
+        </button>
+      </div>
+    );
   }
 
-  async function confirmReceived(paymentId: number) {
-    try {
-      await api.confirmPayment(paymentId);
-      showToast("Payment confirmed — share settled.");
-      onChange();
-    } catch (err) {
-      onError((err as Error).message);
-    }
-  }
-
-  async function removeExpense(id: number) {
-    if (!window.confirm("Delete this expense?")) return;
-    try {
-      await api.deleteExpense(id);
-      onChange();
-    } catch (err) {
-      onError((err as Error).message);
-    }
-  }
+  const months = [...new Set(expenses.map((e) => monthOf(e.created_at)))];
 
   return (
     <>
-      <div className="section-title">
-        <h2>Expenses</h2>
-        <button className="btn" onClick={() => setShowAdd(true)} disabled={users.length === 0}>
-          + Add expense
-        </button>
-      </div>
-
-      {users.length === 0 && (
-        <div className="empty">Add members first, then you can log expenses.</div>
-      )}
-
-      {users.length > 0 && expenses.length === 0 && (
-        <div className="empty">No expenses yet. Add your first shared expense.</div>
-      )}
-
-      <div className="list">
-        {expenses.map((exp) => (
-          <div className="expense" key={exp.id}>
-            <div className="head">
-              <div>
-                <div className="title">{exp.description}</div>
-                <div className="muted">
-                  {exp.payer_name} paid · {formatDate(exp.created_at)}
-                  {exp.invoice_url && (
-                    <>
-                      {" · "}
-                      <a href={exp.invoice_url} target="_blank" rel="noreferrer">
-                        view receipt
-                      </a>
-                    </>
-                  )}
-                </div>
-                {exp.notes && <div className="muted" style={{ marginTop: 4 }}>{exp.notes}</div>}
-              </div>
-              <div style={{ textAlign: "right" }}>
-                <div className="amount">{money(exp.amount)}</div>
-                <button
-                  className="btn danger sm"
-                  style={{ marginTop: 6 }}
-                  onClick={() => removeExpense(exp.id)}
-                >
-                  Delete
-                </button>
-              </div>
-            </div>
-
-            <div className="shares">
-              {exp.shares.map((share) => {
-                const isPayer = share.user_id === exp.payer_id;
-                const pending = share.payments.find((p) => p.status === "pending");
+      {months.map((month) => (
+        <section key={month}>
+          <h2>{month}</h2>
+          <div className="card rows flush">
+            {expenses
+              .filter((e) => monthOf(e.created_at) === month)
+              .map((exp) => {
+                const open = openId === exp.id;
+                const st = standing(exp, me);
                 return (
-                  <div className="share-row" key={share.id}>
-                    <span>
-                      {share.user_name}
-                      {isPayer && <span className="muted"> (paid)</span>} · {money(share.amount)}
-                    </span>
-                    <div className="share-actions">
-                      {isPayer ? (
-                        <span className="pill grey">payer</span>
-                      ) : share.settled ? (
-                        <span className="pill green">settled</span>
-                      ) : pending ? (
-                        <>
-                          <span className="pill amber">
-                            submitted{pending.upi_ref ? ` · ${pending.upi_ref}` : ""}
-                          </span>
-                          {pending.proof_url && (
-                            <a
-                              className="btn ghost sm"
-                              href={pending.proof_url}
-                              target="_blank"
-                              rel="noreferrer"
-                            >
-                              proof
+                  <article className="expense" key={exp.id}>
+                    <button
+                      className="expense-head"
+                      aria-expanded={open}
+                      aria-controls={`expense-${exp.id}`}
+                      onClick={() => setOpenId(open ? null : exp.id)}
+                    >
+                      <Avatar id={exp.payer_id} name={exp.payer_name} />
+                      <span className="row-main">
+                        <span className="name">{exp.description}</span>
+                        <span className="sub muted">
+                          {exp.payer_id === me ? "You" : firstName(exp.payer_name)} paid {money(exp.amount)}
+                        </span>
+                      </span>
+                      <span className={`standing ${st.tone}`}>
+                        <span>{st.text}</span>
+                        {st.amount !== undefined && <b>{money(st.amount)}</b>}
+                      </span>
+                      <Icon name="chevron" />
+                    </button>
+
+                    {open && (
+                      <div className="expense-body" id={`expense-${exp.id}`}>
+                        {exp.notes && <p className="note">{exp.notes}</p>}
+                        <div className="rows">
+                          {exp.shares.map((share) => (
+                            <div className="row wrap" key={share.id}>
+                              <span className="row-main">
+                                <span className="name">
+                                  {share.user_name}
+                                  {share.user_id === me && <span className="muted"> (you)</span>}
+                                </span>
+                                <span className="sub muted">{money(share.amount)}</span>
+                              </span>
+                              <ShareStatus expense={exp} share={share} me={me} {...actions} />
+                            </div>
+                          ))}
+                        </div>
+                        <div className="expense-foot">
+                          <span className="muted">{formatDate(exp.created_at)}</span>
+                          {exp.invoice_url && (
+                            <a className="btn quiet" href={exp.invoice_url} target="_blank" rel="noreferrer">
+                              View receipt
                             </a>
                           )}
-                          <button className="btn sm" onClick={() => confirmReceived(pending.id)}>
-                            Confirm received
+                          <button className="btn quiet danger" onClick={() => onDelete(exp)}>
+                            Delete expense
                           </button>
-                        </>
-                      ) : (
-                        <>
-                          <span className="pill red">owes</span>
-                          <button className="btn wa sm" onClick={() => remind(share.id)}>
-                            Remind
-                          </button>
-                          <button
-                            className="btn sm"
-                            onClick={() => setPayingShare({ share, expense: exp })}
-                          >
-                            Record payment
-                          </button>
-                        </>
-                      )}
-                    </div>
-                  </div>
+                        </div>
+                      </div>
+                    )}
+                  </article>
                 );
               })}
-            </div>
           </div>
-        ))}
-      </div>
-
-      {showAdd && (
-        <AddExpenseModal
-          users={users}
-          defaultPayerId={currentUser?.id ?? null}
-          onClose={() => setShowAdd(false)}
-          onSaved={onChange}
-          onError={onError}
-          showToast={showToast}
-        />
-      )}
-
-      {payingShare && (
-        <PaymentModal
-          share={payingShare.share}
-          payeeName={payingShare.expense.payer_name}
-          payeeUpi={users.find((u) => u.id === payingShare.expense.payer_id)?.upi_id ?? null}
-          onClose={() => setPayingShare(null)}
-          onSaved={onChange}
-          onError={onError}
-        />
-      )}
+        </section>
+      ))}
     </>
   );
 }
